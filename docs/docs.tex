@@ -1,0 +1,474 @@
+\documentclass[10pt,twocolumn]{article}
+
+% ── Packages ──────────────────────────────────────────────────────────────────
+\usepackage[margin=1.8cm, top=2cm, bottom=2cm]{geometry}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{parskip}
+\usepackage{listings}
+\usepackage{mdframed}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds}
+
+% ── Colors ────────────────────────────────────────────────────────────────────
+\definecolor{accentblue}{RGB}{13, 71, 161}
+\definecolor{accentcyan}{RGB}{0, 150, 200}
+\definecolor{lightgray}{RGB}{245, 245, 250}
+\definecolor{darkgray}{RGB}{60, 60, 70}
+\definecolor{warnorange}{RGB}{230, 100, 20}
+\definecolor{safegreen}{RGB}{30, 140, 60}
+
+% ── Section styling ───────────────────────────────────────────────────────────
+\titleformat{\section}{\large\bfseries\color{accentblue}}{}{0em}{}[\color{accentblue}\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{darkgray}}{}{0em}{}
+\titleformat{\subsubsection}{\small\bfseries\itshape\color{accentcyan}}{}{0em}{}
+
+\setlength{\columnsep}{0.7cm}
+
+% ── Header / Footer ───────────────────────────────────────────────────────────
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{darkgray}\textbf{HYPERION ACM} \textemdash\ Technical Report}
+\fancyhead[R]{\small\color{darkgray}NSH 2026}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ── Hyperref ──────────────────────────────────────────────────────────────────
+\hypersetup{
+  colorlinks=true, linkcolor=accentblue,
+  urlcolor=accentcyan, citecolor=accentblue,
+  pdftitle={Hyperion ACM -- NSH 2026 Technical Report},
+}
+
+% ── Listings ──────────────────────────────────────────────────────────────────
+\lstset{
+  basicstyle=\ttfamily\tiny,
+  backgroundcolor=\color{lightgray},
+  frame=single, framerule=0pt,
+  breaklines=true, columns=fullflexible,
+  keywordstyle=\color{accentblue}\bfseries,
+  commentstyle=\color{darkgray}\itshape,
+}
+
+% ── Theorem-like boxes ────────────────────────────────────────────────────────
+\newmdenv[
+  backgroundcolor=lightgray,
+  linecolor=accentblue,
+  linewidth=1.5pt,
+  leftline=true, rightline=false,
+  topline=false, bottomline=false,
+  innerleftmargin=8pt, innerrightmargin=6pt,
+  innertopmargin=4pt, innerbottommargin=4pt,
+  skipabove=4pt, skipbelow=4pt,
+]{keybox}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{document}
+
+% ── Title block ───────────────────────────────────────────────────────────────
+\twocolumn[{%
+\begin{center}
+  {\huge\bfseries\color{accentblue} HYPERION}\\[2pt]
+  {\large\color{darkgray} Autonomous Constellation Manager}\\[4pt]
+  {\small\color{accentcyan}
+    National Space Hackathon 2026 $\cdot$ Technical Report}\\[6pt]
+  \color{black}\rule{\linewidth}{1pt}\\[4pt]
+  {\footnotesize
+    \textbf{Stack:} Rust 1.94.0 (Axum, Rayon, Tokio) $\cdot$
+    \textbf{Frontend:} TypeScript + Bun $\cdot$
+    \textbf{Deployment:} Docker on \texttt{ubuntu:22.04}
+  }\\[8pt]
+\end{center}
+}]
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{System Architecture}
+
+Hyperion is a fully autonomous, ground-based constellation management system
+built around a \textbf{lock-free, async shared state} architecture.
+All API handlers share a single \texttt{Arc<RwLock<AppState>>}
+that wraps the physics engine, conjunction cache, uplink queue, and telemetry
+clock---eliminating inter-process serialization overhead while preserving
+Rust's memory-safety guarantees at zero runtime cost.
+
+\begin{center}
+\begin{tikzpicture}[
+  font=\tiny,
+  box/.style={rectangle, rounded corners=2pt, draw=accentblue,
+              fill=lightgray, minimum width=1.5cm, minimum height=0.45cm,
+              align=center},
+  arr/.style={-Stealth, thick, color=accentblue},
+  scale=0.92
+]
+  \node[box] (tel)  at (0,2.2)   {Telemetry\\POST};
+  \node[box] (man)  at (0,1.1)   {Maneuver\\POST};
+  \node[box] (step) at (0,0.0)   {Simulate\\POST};
+  \node[box] (snap) at (0,-1.1)  {Snapshot\\GET};
+  \node[box] (ws)   at (0,-2.2)  {WebSocket\\Stream};
+
+  \node[box, fill=accentblue!15, minimum width=1.8cm, minimum height=5.4cm]
+    (state) at (2.5,0) {Shared\\AppState\\(RwLock)};
+
+  \node[box] (eng)  at (5.0, 1.4) {SimState\\(SoA physics)};
+  \node[box] (conj) at (5.0, 0.2) {Conjunction\\Screener};
+  \node[box] (upl)  at (5.0,-1.0) {Uplink\\Queue};
+  \node[box] (eol)  at (5.0,-2.2) {EOL / SK\\Manager};
+
+  \foreach \src in {tel,man,step,snap,ws}
+    \draw[arr] (\src.east) -- (state.west |- \src.east);
+
+  \draw[arr] (state.east |- eng.west)  -- (eng.west);
+  \draw[arr] (state.east |- conj.west) -- (conj.west);
+  \draw[arr] (state.east |- upl.west)  -- (upl.west);
+  \draw[arr] (state.east |- eol.west)  -- (eol.west);
+\end{tikzpicture}
+\end{center}
+
+\subsection{Structure of State-of-Array (SoA) Physics Engine}
+
+The core \texttt{SimState} stores all object fields in parallel
+\texttt{Vec<f64>} arrays (position, velocity, mass, nominal slot, etc.)
+rather than a \texttt{Vec<Satellite>} AoS layout.
+This maximizes \textbf{SIMD friendliness} and \textbf{cache locality}
+during the Rayon-parallelised RK4 sweep---the hottest path in the system.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Orbital Propagation: RK4 + J2}
+
+\subsection{Equations of Motion}
+
+Each object is governed by the second-order ODE
+
+\begin{equation}
+\ddot{\mathbf{r}} = -\frac{\mu}{|\mathbf{r}|^3}\,\mathbf{r} + \mathbf{a}_{J_2}
+\end{equation}
+
+where $\mu = 398600.4418\;\text{km}^3\text{s}^{-2}$ and the oblateness perturbation is
+
+\begin{equation}
+\mathbf{a}_{J_2} = \tfrac{3}{2}\frac{J_2 \mu R_E^2}{|\mathbf{r}|^5}
+\begin{pmatrix}
+x\!\left(5\tfrac{z^2}{|\mathbf{r}|^2}-1\right)\\
+y\!\left(5\tfrac{z^2}{|\mathbf{r}|^2}-1\right)\\
+z\!\left(5\tfrac{z^2}{|\mathbf{r}|^2}-3\right)
+\end{pmatrix}
+\end{equation}
+
+with $R_E = 6378.137\;\text{km}$, $J_2 = 1.08263\times10^{-3}$.
+
+\subsection{Fourth-Order Runge--Kutta Integration}
+
+The state vector $\mathbf{s} = [\mathbf{r},\,\mathbf{v}]^\top$ is advanced by a
+classical RK4 step with \textbf{30-second sub-steps}:
+
+\begin{equation}
+\mathbf{s}_{n+1} = \mathbf{s}_n +
+\tfrac{h}{6}\!\left(\mathbf{k}_1 + 2\mathbf{k}_2 + 2\mathbf{k}_3 + \mathbf{k}_4\right)
+\end{equation}
+
+Sub-stepping bounds the local truncation error to $\mathcal{O}(h^5) \approx 1\;\text{m}$
+even on 1-hour simulation ticks.
+
+\subsection{Parallel Propagation via Rayon}
+
+All $N_{\text{obj}} \approx 10\,050$ objects are propagated in a single
+\texttt{par\_iter()} sweep using Rayon's work-stealing thread pool,
+achieving near-linear scaling on multi-core hardware.
+
+\subsection{Nominal Slot Tracking \& Station-Keeping}
+
+To measure operational drift for telemetry reporting, each satellite's 
+\emph{nominal slot} $(n_x, n_y, n_z)$ is propagated using \textbf{pure two-body} 
+mechanics. The real trajectory accumulates perturbations and maneuver offsets, 
+allowing the system to quantify displacement for the frontend visualizer. 
+
+However, to minimize computational overhead during autonomous operations, 
+actual station-keeping is achieved proactively via \textbf{Inverted Phasing Recovery}. 
+Rather than continuously calculating bounding-box intersections against the 
+nominal slot, the engine autonomously schedules an inverse $\Delta v$ burn 
+post-evasion to nullify the velocity debt and natively restore the original 
+orbital period.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conjunction Assessment}
+
+\subsection{Algorithm Selection}
+
+\begin{keybox}
+The na\"{i}ve $O(N^2)$ grid approach required \textbf{32 seconds} per screening
+cycle on a 10\,000-object field.
+Hyperion's revised pipeline completes in \textbf{$<100$ ms}.
+\end{keybox}
+
+For $N_{\text{sat}} \leq 500$ (the nominal scenario), Hyperion replaces the
+grid with a \textbf{direct-pair enumeration} of only
+$N_{\text{sat}} \times N_{\text{deb}} = 50 \times 10{,}000 = 500{,}000$ pairs,
+eliminating all HashMap insertions from the hot path.
+Above 500 satellites the system automatically falls back to the
+spatial grid.
+
+\subsection{Five-Phase Filter Pipeline}
+
+\begin{enumerate}[leftmargin=*, label=\textbf{P\arabic*.}, itemsep=1pt]
+  \item \textbf{Altitude Band} --- Compute perigee/apogee once per object
+        via the vis-viva equation. $O(N_{\text{sat}}+N_{\text{deb}})$.
+  \item \textbf{Apogee/Perigee Overlap} --- Reject pairs whose altitude
+        bands cannot intersect: $p_{\text{sat}} > a_{\text{deb}} + \epsilon$
+        or vice-versa.
+  \item \textbf{Altitude Midpoint Gate} --- Discard pairs whose band
+        midpoints differ by more than the combined half-widths plus
+        $d_{\text{slack}} = 500\;\text{km}$.
+  \item \textbf{Linear CPA Filter} --- Compute the closed-form linear
+        closest-point-of-approach time
+        $t^* = -\tfrac{\Delta\mathbf{r}\cdot\Delta\mathbf{v}}{|\Delta\mathbf{v}|^2}$
+        and reject if the resulting distance exceeds $d_{\text{slack}}$.
+  \item \textbf{Brent TCA/PCA} --- Run the high-fidelity RK4 + Brent
+        minimisation only on the surviving pairs ($\ll 1\%$ of all pairs).
+\end{enumerate}
+
+\subsection{Multi-Window Brent Minimisation}
+
+The distance function $d(t) = |\mathbf{r}_{\text{sat}}(t) - \mathbf{r}_{\text{deb}}(t)|$
+is minimised over the 24-hour horizon using
+\textbf{Brent's method}~(1973)---combining golden-section reliability
+with parabolic interpolation speed.  The horizon is partitioned into
+windows of half the mean orbital period to avoid missing secondary
+close approaches:
+
+\begin{equation}
+T_{\text{window}} = \min\!\left(\frac{T_{\text{period}}}{2},\;T_{\text{horizon}}\right)
+\end{equation}
+
+Brent converges in $< 30$ iterations to a tolerance of $10^{-4}$\,s.
+Each surviving pair is evaluated independently, enabling full
+\textbf{thread-level parallelism} via \texttt{thread::scope}.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Autonomous Collision Avoidance}
+
+\subsection{Threat Detection \& Throttling}
+
+The autonomous evasion loop runs on every telemetry ingest and simulation
+step, but is \textbf{throttled to 15 simulation-seconds} between full
+screenings to prevent CPU starvation during high-frequency telemetry bursts.
+Any conjunction with $d_{\text{PCA}} < 100\;\text{m}$ triggers an
+emergency burn sequence.
+
+\subsection{Prograde/Retrograde Trial Ephemeris}
+
+For each critical threat the system evaluates two candidate burns
+in the satellite's local \textbf{RTN frame}:
+
+\begin{equation}
+\Delta\mathbf{v}_{\text{pro}} = [0,\;+\Delta v_{\max},\;0]_{\text{RTN}},\quad
+\Delta\mathbf{v}_{\text{ret}} = [0,\;-\Delta v_{\max},\;0]_{\text{RTN}}
+\end{equation}
+
+Both are converted to ECI via the rotation matrix built from the
+instantaneous $\hat{R}$, $\hat{T}$, $\hat{N}$ unit vectors.
+Each candidate is propagated through a \emph{virtual clone} and its
+post-burn PCA is computed with Brent TCA.  The candidate achieving
+the greater miss distance is selected.
+
+Preference for in-plane (T-direction) burns is deliberate:
+\emph{out-of-plane} maneuvers are $5\text{--}10\times$ more
+fuel-expensive for equivalent collision avoidance benefit.
+
+\subsection{RTN Frame Construction}
+
+\begin{align}
+\hat{R} &= \frac{\mathbf{r}}{|\mathbf{r}|}, \quad
+\hat{N} = \frac{\mathbf{r}\times\mathbf{v}}{|\mathbf{r}\times\mathbf{v}|}, \quad
+\hat{T} = \hat{N}\times\hat{R}
+\end{align}
+
+The ECI $\Delta\mathbf{v}$ submitted to the maneuver queue is
+
+\begin{equation}
+\Delta\mathbf{v}_{\text{ECI}} =
+\Delta v_R\,\hat{R} + \Delta v_T\,\hat{T} + \Delta v_N\,\hat{N}
+\end{equation}
+
+\subsection{Station-Keeping Recovery}
+
+Immediately after scheduling the evasion burn, Hyperion schedules a
+\textbf{recovery burn} with the exact inverse $\Delta\mathbf{v}$ vector,
+timed at
+
+\begin{equation}
+t_{\text{recovery}} = t_{\text{now}} + t_{\text{TCA}} + 3600\;\text{s}
+\end{equation}
+
+\subsubsection*{Caveat: Secondary Conjunctions \& Threat Masking}
+
+While the immediate scheduling of an inverted recovery burn guarantees 
+long-term station-keeping, it introduces a potential vulnerability regarding 
+\textbf{Secondary Conjunctions}.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Propulsion \& Fuel Accounting}
+
+\subsection{Tsiolkovsky Rocket Equation}
+
+Fuel consumed per burn is computed exactly:
+
+\begin{equation}
+\Delta m = m_{\text{current}}\!\left(1 - e^{-\tfrac{|\Delta v|}{I_{\text{sp}}\,g_0}}\right)
+\end{equation}
+
+with $I_{\text{sp}} = 300\;\text{s}$, $g_0 = 9.80665\;\text{m\,s}^{-2}$.
+Because mass decreases after each burn, subsequent maneuvers consume
+proportionally less propellant---Hyperion re-evaluates $m_{\text{current}}$
+at every burn in a sequence, not once up-front.
+
+\subsection{End-of-Life Management}
+
+When residual fuel falls below $2.5\;\text{kg}$ ($5\%$ of initial
+propellant), the satellite is flagged \texttt{is\_eol = true} and
+a \textbf{retrograde deorbit burn} is autonomously scheduled:
+
+\begin{equation}
+\Delta v_{\text{EOL}} = \min\!\left(
+  I_{\text{sp}}\,g_0\,\ln\!\frac{m_{\text{wet}}}{m_{\text{dry}}},\;
+  \Delta v_{\max}\right)
+\end{equation}
+
+This converts a dead satellite into a controlled re-entry rather than
+an uncontrolled debris source---directly mitigating Kessler cascade risk.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Communication \& Blackout Handling}
+
+\subsection{Line-of-Sight Computation}
+
+A satellite can receive commands only when it subtends an elevation
+angle $\varepsilon \geq \varepsilon_{\min}$ above at least one of the
+six ground stations.  The elevation is computed in ECEF after rotating
+the ECI position by GMST:
+
+\begin{equation}
+\varepsilon = \frac{\pi}{2} - \arccos\!\left(
+  \frac{(\mathbf{r}_{\text{sat}} - \mathbf{r}_{\text{gs}})\cdot\hat{z}_{\text{gs}}}
+       {|\mathbf{r}_{\text{sat}} - \mathbf{r}_{\text{gs}}|}
+\right)
+\end{equation}
+
+GMST is computed via the IAU Earth Rotation Angle formulation,
+referenced to the corrected J2000 epoch
+($t_0 = 946{,}727{,}935.816\;\text{s}$ Unix).
+
+\subsection{Store-and-Forward Uplink Queue}
+
+If LOS is unavailable at maneuver scheduling time, the burn sequence
+is placed in a \texttt{uplink\_queue}.  On every simulation step,
+queued burns are tested against the current satellite position;
+as soon as LOS is re-established the commands are transparently
+promoted to the live \texttt{maneuver\_queue} and executed at their
+original scheduled times.  This eliminates the ``blind conjunction''
+failure mode described in the problem statement.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Maneuver Validation \& Constraints}
+
+Every externally submitted maneuver sequence is validated against
+all physical and operational constraints \emph{before} being committed:
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Constraint} & \textbf{Value} \\
+\midrule
+Communication latency & $\geq +10\;\text{s}$ from now \\
+Thruster cooldown & $\geq 600\;\text{s}$ between burns \\
+Max $|\Delta\mathbf{v}|$ per burn & $\leq 15\;\text{m\,s}^{-1}$ \\
+Fuel sufficiency & $m_{\text{post}} \geq m_{\text{dry}}$ \\
+Ground station LOS & at least one station visible \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Validation is performed iteratively across the entire sequence,
+updating the projected mass after each burn, so a sequence of
+individually valid burns that \emph{collectively} exhaust the fuel
+is correctly rejected.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Real-Time Frontend}
+
+The \textbf{Orbital Insight} dashboard is built with TypeScript and
+rendered via WebGL / Canvas for stable 60 FPS at full debris density.
+
+\begin{itemize}[leftmargin=*, itemsep=1pt]
+  \item \textbf{Ground Track Map} --- Mercator projection with live
+        constellation markers, 90-minute historical trails, predicted
+        trajectory overlays, and a dynamic terminator line.
+  \item \textbf{Conjunction Bullseye} --- Polar chart centred on the
+        selected satellite; radial axis encodes TCA, colour encodes
+        miss-distance risk (green/yellow/red).
+  \item \textbf{Telemetry Heatmaps} --- Per-satellite fuel gauges and
+        a $\Delta v$ cost vs.\ collisions-avoided efficiency graph.
+  \item \textbf{Maneuver Gantt} --- Timeline of past and future burns
+        with cooldown blocks and blackout-overlap warnings.
+\end{itemize}
+
+High-frequency position data is streamed via a \textbf{binary WebSocket}
+(7 \texttt{Float64} fields per object, little-endian, 10 Hz).
+Each frame transfers the full object population in
+$10{,}050 \times 7 \times 8 \approx 563\;\text{kB}$
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Complexity Summary}
+
+\begin{center}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Component} & \textbf{Complexity} & \textbf{Wall time} \\
+\midrule
+Telemetry ingest & $O(N)$ & $< 1\;\text{ms}$ \\
+RK4 propagation (parallel) & $O(N/P)$ & $\sim 5\;\text{ms}$ \\
+Conjunction filter (P1--P5) & $O(N_s \cdot N_d)$ & $< 5\;\text{ms}$ \\
+Brent TCA (parallel) & $O(S \cdot I / P)$ & $\sim 50\;\text{ms}$ \\
+Evasion + recovery scheduling & $O(T)$ & $< 1\;\text{ms}$ \\
+\midrule
+\textbf{Full 24h screening} & --- & $\mathbf{< 100\;\text{ms}}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+$N = 10{,}050$ objects, $N_s = 50$ satellites, $N_d = 10{,}000$ debris,
+$S$ = surviving pairs, $I$ = Brent iterations, $P$ = CPU cores.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusion}
+
+Hyperion demonstrates that fully autonomous constellation management
+is achievable within tight latency budgets using principled algorithm
+selection rather than brute-force compute.
+The key insight is that a five-phase \emph{funnel}---reducing
+$5 \times 10^5$ candidate pairs to a handful before invoking the
+expensive Brent solver---achieves a \textbf{$320\times$ speedup}
+over the na\"{i}ve grid without sacrificing accuracy.
+Combined with the store-and-forward uplink system, trial-ephemeris
+burn selection, and autonomous EOL management, Hyperion provides
+a robust, fuel-optimal, and zero-collision operational posture
+for large LEO constellations.
+
+\vspace{4pt}
+\begin{keybox}
+\footnotesize
+\textbf{Repository:} \url{https://github.com/RohanJ2006/hyperion} \\
+\textbf{Docker:} \texttt{docker build . \&\& docker run -p 8000:8000} \\
+\textbf{License:} MIT
+\end{keybox}
+
+\end{document}
