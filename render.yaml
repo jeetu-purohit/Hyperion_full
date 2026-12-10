@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: hyperion-command-center
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    envVars:
+      - key: PORT
+        value: "8000"
