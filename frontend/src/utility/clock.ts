@@ -5,7 +5,7 @@ const updateClock = ():void => {
         timeZone: 'UTC',
         hour12: false
       });
-      clockEl.textContent = `SYSTEM TIME: ${utcTime} UTC`;
+      clockEl.textContent = `${utcTime} UTC`;
     }
 };
 

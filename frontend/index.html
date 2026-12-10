@@ -3,63 +3,207 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hyperion Command Center</title>
-    <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./src/style.css">
+    <meta name="theme-color" content="#060a12" />
+    <title>HYPERION · Orbital Command</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="stylesheet" href="./src/style.css" />
   </head>
-  
-  <body class="font-inter">
-    <div id="dashboard">
-      <header>
-        <div class="logo-text">HYPERION COMMAND CENTER</div>
-        <div id="clock" class="status-indicator"></div>
-      </header>
-    
-      <div id="main-container">
-        <div id="Ground-Track" class="panel">
-          <div class="panel-header">GLOBAL ORBITAL TRACKER</div>
-          <span id="fps-counter">FPS = </span>
-          <div class="canvas-container" id="pixi-container">
+  <body>
+    <div id="dashboard" class="is-loading">
+      <header class="command-header">
+        <div class="brand-lockup">
+          <i data-lucide="orbit" class="brand-mark" aria-hidden="true"></i>
+          <div class="brand-copy">
+            <div class="logo-text">HYPERION</div>
+            <div class="brand-subtitle">ORBITAL COMMAND</div>
           </div>
         </div>
 
-        <div id="Polar-Chart" class="panel">
+        <div class="link-statuses" aria-label="System connections">
+          <div id="api-chip" class="status-chip is-connecting" role="status" aria-label="API status: connecting">
+            <i data-lucide="database" aria-hidden="true"></i><span>API</span><strong id="api-status-label">CONNECTING</strong>
+          </div>
+          <div id="ws-chip" class="status-chip is-offline" role="status" aria-label="Telemetry WebSocket status: offline">
+            <i data-lucide="radio" aria-hidden="true"></i><span>TELEMETRY WS</span><strong id="ws-status-label">OFFLINE</strong>
+          </div>
+          <div id="engine-chip" class="status-chip is-connecting" role="status" aria-label="Engine status: initializing">
+            <i data-lucide="cpu" aria-hidden="true"></i><span>ENGINE</span><strong id="engine-status-label">INIT</strong>
+          </div>
+        </div>
+
+        <div class="header-readouts">
+          <span id="clock" class="clock-readout" aria-label="UTC clock">--:--:-- UTC</span>
+          <span id="fps-counter" class="fps-chip is-idle" role="status" aria-label="Rendering frame rate">-- FPS</span>
+          <button id="command-palette-button" class="command-palette-button" type="button" aria-label="Open command palette" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="Search satellites and commands (Ctrl/Cmd+K)">
+            <i data-lucide="search" aria-hidden="true"></i>
+          </button>
+          <button id="global-alerts-button" class="global-alerts" type="button" aria-label="0 active alerts; jump to alerts" title="Jump to alerts and events">
+            <i data-lucide="bell" aria-hidden="true"></i><span id="global-alert-count">0</span>
+          </button>
+        </div>
+      </header>
+
+      <section class="kpi-ribbon" aria-label="Fleet operations summary">
+        <article class="kpi-cell">
+          <span class="kpi-label">ACTIVE SATELLITES</span>
+          <div class="kpi-main"><strong class="kpi-value" id="kpi-active">—</strong><div id="kpi-spark-active" class="kpi-sparkline" aria-hidden="true"></div></div>
+          <span class="kpi-detail" id="kpi-active-detail">AWAITING SNAPSHOT</span>
+        </article>
+        <article class="kpi-cell">
+          <span class="kpi-label">TRACKED DEBRIS</span>
+          <div class="kpi-main"><strong class="kpi-value" id="kpi-debris">—</strong><div id="kpi-spark-debris" class="kpi-sparkline" aria-hidden="true"></div></div>
+          <span class="kpi-detail" id="kpi-debris-detail">CATALOG OBJECTS</span>
+        </article>
+        <article class="kpi-cell" id="kpi-risk-card">
+          <span class="kpi-label">CRITICAL / WARNING</span>
+          <div class="kpi-main"><strong class="kpi-value" id="kpi-risk">— / —</strong><div id="kpi-spark-risk" class="kpi-sparkline" aria-hidden="true"></div></div>
+          <span class="kpi-detail" id="kpi-risk-detail">ACTIVE FLEET ALERTS</span>
+        </article>
+        <article class="kpi-cell">
+          <span class="kpi-label">COLLISIONS AVOIDED</span>
+          <div class="kpi-main"><strong class="kpi-value" id="kpi-avoided">—</strong><div id="kpi-spark-avoided" class="kpi-sparkline" aria-hidden="true"></div></div>
+          <span class="kpi-detail" id="kpi-avoided-detail">CUMULATIVE EVENTS</span>
+        </article>
+        <article class="kpi-cell">
+          <span class="kpi-label">FLEET FUEL</span>
+          <div class="kpi-main"><strong class="kpi-value" id="kpi-fuel">—</strong><div id="kpi-spark-fuel" class="kpi-sparkline" aria-hidden="true"></div></div>
+          <span class="kpi-detail" id="kpi-fuel-detail">KG REMAINING</span>
+        </article>
+        <article class="kpi-cell kpi-next-burn">
+          <span class="kpi-label">NEXT BURN</span>
+          <div class="kpi-main"><strong class="kpi-value" id="kpi-next-burn">—</strong><div id="kpi-spark-burn" class="kpi-sparkline" aria-hidden="true"></div></div>
+          <span class="kpi-detail" id="kpi-burn-detail">AWAITING SCHEDULE</span>
+        </article>
+      </section>
+
+      <main id="main-container" aria-label="Mission control panels">
+        <section id="Ground-Track" class="panel" aria-label="Global orbital tracker">
           <div class="panel-header">
-            <span>CONJUNCTION PROXIMITY // TCA</span>
-            <select id="satellite-select" class="sat-dropdown">
+            <span class="panel-title">GLOBAL ORBITAL TRACKER</span>
+            <div class="map-mode-toggle" role="group" aria-label="Tracker view">
+              <button id="map-mode-2d" class="map-mode-button is-active" type="button" aria-pressed="true">2D MAP</button>
+              <button id="map-mode-3d" class="map-mode-button" type="button" aria-pressed="false">3D GLOBE</button>
+            </div>
+          </div>
+          <div class="tracker-viewport">
+            <div class="canvas-container" id="pixi-container"></div>
+            <div id="globe-container" class="globe-container" aria-label="3D orbital globe" hidden></div>
+            <div class="map-overlay" role="group" aria-label="Map legend and live readouts">
+              <div class="map-legend">
+                <span class="map-legend-item"><i class="legend-satellite"></i>SATELLITE</span>
+                <span class="map-legend-item"><i class="legend-warning"></i>WARNING</span>
+                <span class="map-legend-item"><i class="legend-critical"></i>CRITICAL</span>
+                <span class="map-legend-item"><i class="legend-debris"></i>DEBRIS</span>
+                <span class="map-legend-item"><i class="legend-night"></i>NIGHT SIDE</span>
+              </div>
+              <div class="map-readouts">
+                <span id="map-projection" class="map-hud-chip">WEB MERCATOR · 2D</span>
+                <span id="map-coordinate" class="map-hud-chip">LAT — · LON —</span>
+                <span id="map-utc" class="map-hud-chip">--:--:-- UTC</span>
+              </div>
+            </div>
+          </div>
+          <div class="panel-skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        </section>
+
+        <section id="Polar-Chart" class="panel" aria-label="Conjunction proximity">
+          <div class="panel-header">
+            <span class="panel-title">CONJUNCTION PROXIMITY</span>
+            <select id="satellite-select" class="sat-dropdown" aria-label="Selected satellite">
               <option value="">— SELECT SAT —</option>
             </select>
           </div>
           <div class="canvas-container" id="bullseye-container">
             <canvas id="bullseye-canvas"></canvas>
+            <div class="bullseye-legend" aria-label="Conjunction distance legend">
+              <span><i class="legend-distance-safe"></i>5–10 km</span>
+              <span><i class="legend-distance-warning"></i>1–5 km</span>
+              <span><i class="legend-distance-critical"></i>&lt;1 km</span>
+            </div>
+            <div id="bullseye-empty" class="chart-empty"><span>AWAITING TELEMETRY…</span><i></i><i></i><i></i></div>
           </div>
-        </div>
+          <div class="panel-skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        </section>
 
-        <div id="Heatmaps" class="panel">
-          <div class="panel-header">FLEET TELEMETRY // FUEL CONSUMPTION</div>
+        <section id="Selected-Object" class="panel" aria-label="Selected object">
+          <div class="panel-header"><span class="panel-title">SELECTED OBJECT</span><span class="object-source" id="selected-object-source">NO SELECTION</span></div>
+          <div class="selected-object-content" id="selected-object-content" aria-live="polite">
+            <div class="selected-object-primary">
+              <strong id="selected-object-id">—</strong>
+              <span id="selected-object-status" class="object-status is-nominal">NO DATA</span>
+            </div>
+            <div class="object-readouts">
+              <div><span>LATITUDE</span><strong id="selected-object-lat">—</strong></div>
+              <div><span>LONGITUDE</span><strong id="selected-object-lon">—</strong></div>
+              <div class="object-fuel"><span>FUEL RESERVE</span><strong id="selected-object-fuel">—</strong><div class="object-fuel-track"><i id="selected-object-fuel-bar"></i></div></div>
+              <div><span>LAST MANEUVER</span><strong id="selected-object-maneuver">—</strong></div>
+            </div>
+          </div>
+          <div class="panel-skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        </section>
+
+        <section id="Alerts-Events" class="panel" aria-label="Alerts and events">
+          <div class="panel-header"><span class="panel-title">ALERTS &amp; EVENTS</span><span class="event-count" id="event-feed-count">0 EVENTS</span></div>
+          <div id="alerts-list" class="alerts-list" role="log" aria-live="polite" aria-relevant="additions">
+            <div class="alerts-empty">MONITORING FLEET · NO EVENTS YET</div>
+          </div>
+          <div class="panel-skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        </section>
+
+        <section id="Maneuver-Timeline" class="panel" aria-label="Automated maneuver scheduler">
+          <div class="panel-header">
+            <span class="panel-title">MANEUVER SCHEDULER</span>
+            <div class="gantt-legend" aria-label="Maneuver chart legend">
+              <span><i class="gantt-legend-burn"></i>BURN WINDOW</span>
+              <span><i class="gantt-legend-cooldown"></i>THRUSTER COOLDOWN · 600s</span>
+            </div>
+          </div>
+          <div class="timeline-scroll">
+            <div id="timeline-chart-content" class="timeline-chart-content">
+              <canvas id="timeline-canvas"></canvas>
+            </div>
+            <div id="timeline-empty" class="chart-empty efficiency-empty"><span>No burns scheduled.</span></div>
+          </div>
+          <div class="panel-skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        </section>
+
+        <section id="Heatmaps" class="panel" aria-label="Fleet fuel and efficiency">
+          <div class="panel-header"><span class="panel-title">FLEET FUEL / EFFICIENCY</span><span class="panel-subtitle">Δv CONSUMED VS AVOIDED</span></div>
           <div class="heatmap-layout">
             <div class="fuel-list-panel">
-              <div class="fuel-list-header">FUEL RESERVES</div>
+              <div class="fuel-summary" aria-label="Fleet fuel summary">
+                <div><span>AVG FUEL</span><strong id="fuel-average">—</strong></div>
+                <div><span>&lt;25 KG</span><strong id="fuel-below-25">—</strong></div>
+                <div><span>&lt;10 KG</span><strong id="fuel-below-10">—</strong></div>
+              </div>
+              <div class="fuel-histogram-panel">
+                <div class="fuel-histogram-title">FUEL DISTRIBUTION · KG</div>
+                <div id="fuel-histogram" class="fuel-histogram" role="img" aria-label="Fuel distribution histogram"></div>
+                <div class="fuel-histogram-axis"><span>0</span><span>12.5</span><span>25</span><span>37.5</span><span>50+</span></div>
+              </div>
+              <div class="fuel-list-header">FUEL RESERVES <span>LOWEST FIRST</span></div>
               <div id="fuel-list" class="fuel-list"></div>
             </div>
             <div class="efficiency-panel">
-              <div class="fuel-list-header">Δv CONSUMED vs COLLISIONS AVOIDED</div>
-              <div style="position: relative; flex: 1; min-height: 0;">
+              <div class="chart-canvas-wrap">
                 <canvas id="efficiency-canvas"></canvas>
+                <div id="efficiency-empty" class="chart-empty efficiency-empty"><span>No maneuvers yet. Δv vs avoided will appear here.</span></div>
               </div>
             </div>
           </div>
-        </div>
+          <div class="panel-skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        </section>
+      </main>
 
-        <div id="Maneuver-Timeline" class="panel">
-          <div class="panel-header">AUTOMATED MANEUVER SCHEDULER</div>
-          <div class="canvas-container">
-            <canvas id="timeline-canvas"></canvas> 
-          </div>
-        </div>
-      </div>
+      <footer class="mission-footer" aria-label="Telemetry footer">
+        <span>LAST SNAPSHOT <strong id="footer-snapshot">—</strong></span>
+        <span>POLL LATENCY <strong id="footer-latency">— ms</strong></span>
+        <span>OBJECTS TRACKED <strong id="footer-objects">—</strong></span>
+        <span class="footer-version">HYPERION · UI BUILD 0.2</span>
+      </footer>
     </div>
 
+    <ninja-keys id="command-palette" noautoloadmdicons></ninja-keys>
     <script type="module" src="./src/main.js"></script>
-</body>
+  </body>
 </html>
