@@ -28,6 +28,22 @@ export interface AnalyticsSnapshot {
   debrisAvoided: number;        // NEW: cumulative debris avoidances up to this point
   maneuvers: ManeuverEvent[];
 }
+
+export interface SnapshotFetchStatus {
+  ok: boolean;
+  latencyMs: number;
+}
+
+const snapshotFetchStatusListeners = new Set<(status: SnapshotFetchStatus) => void>();
+
+export function subscribeSnapshotFetchStatus(listener: (status: SnapshotFetchStatus) => void): () => void {
+  snapshotFetchStatusListeners.add(listener);
+  return () => snapshotFetchStatusListeners.delete(listener);
+}
+
+function publishSnapshotFetchStatus(status: SnapshotFetchStatus): void {
+  snapshotFetchStatusListeners.forEach((listener) => listener(status));
+}
  
 // ─── GLOBAL FUEL ACCOUNTING ──────────────────────────────────────────────────
 // Tracks the last known fuel_kg per satellite ID so we can detect burns.
@@ -78,6 +94,7 @@ const BASE_API = '/api/visualization';
  
 // ─── SNAPSHOT FETCH ───────────────────────────────────────────────────────────
 export async function fetchSnapshot(): Promise<visualSnapshot> {
+  const requestStartedAt = performance.now();
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 3000); // 3000ms limit
 
@@ -87,9 +104,11 @@ export async function fetchSnapshot(): Promise<visualSnapshot> {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data: visualSnapshot = await res.json();
     accountFuelDelta(data.satellites);
+    publishSnapshotFetchStatus({ ok: true, latencyMs: performance.now() - requestStartedAt });
     return data;
   } catch (error) {
     clearTimeout(timeoutId);
+    publishSnapshotFetchStatus({ ok: false, latencyMs: performance.now() - requestStartedAt });
     console.warn('Backend offline or timed out (3s). Using fallback snapshot.');
     return fallbackSnapshot();
   }
