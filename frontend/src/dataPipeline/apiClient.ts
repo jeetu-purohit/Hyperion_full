@@ -103,6 +103,13 @@ export async function fetchSnapshot(): Promise<visualSnapshot> {
     clearTimeout(timeoutId); // Clear the timeout if we get a fast response
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data: visualSnapshot = await res.json();
+    // A fresh demo deployment has a healthy API but no telemetry yet. Treat an
+    // entirely empty snapshot like the offline demo path so the command center
+    // has seeded objects to render until real telemetry arrives.
+    if ((data.satellites?.length ?? 0) === 0 && (data.debris_cloud?.length ?? 0) === 0) {
+      publishSnapshotFetchStatus({ ok: true, latencyMs: performance.now() - requestStartedAt });
+      return fallbackSnapshot();
+    }
     accountFuelDelta(data.satellites);
     publishSnapshotFetchStatus({ ok: true, latencyMs: performance.now() - requestStartedAt });
     return data;
