@@ -2,26 +2,36 @@ import Chart, { type ChartConfiguration, type Plugin } from 'chart.js/auto';
 import type { visualSnapshot, satelliteInformation, AnalyticsSnapshot } from '../dataPipeline/apiClient';
 import { cumulativeFuelConsumed } from '../dataPipeline/apiClient';
 import type { stateManagement, AnalyticsStore } from '../dataPipeline/stateManagement';
-import type { Point } from 'chart.js';
+import type { Point, ScriptableContext } from 'chart.js';
 
-// --- SLEEK AEROSPACE THEME ---
+const cssToken = (name: string, fallback: string) =>
+  getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+
 const THEME = {
   bg: 'transparent',
-  grid: '#1e293b',
-  text: '#64748b',
-  accent: '#38bdf8',
-  safe: '#10b981',
-  warning: '#eab308',
-  critical: '#ef4444',
-  cooldown: '#334155'
+  grid: 'rgba(148, 163, 184, 0.12)',
+  text: cssToken('--text-dim', '#91a5b9'),
+  foreground: cssToken('--text', '#e8f2fb'),
+  accent: cssToken('--cyan', '#38bdf8'),
+  accentSoft: 'rgba(56, 189, 248, 0.16)',
+  safe: cssToken('--green', '#34d399'),
+  warning: cssToken('--amber', '#fbbf24'),
+  critical: cssToken('--red', '#f87171'),
+  cooldown: 'rgba(100, 121, 145, 0.42)'
 };
 
 Chart.defaults.color = THEME.text;
-Chart.defaults.font.family = "'IBM Plex Mono', monospace";
+Chart.defaults.font.family = "'JetBrains Mono', monospace";
+Chart.defaults.font.size = 11;
 Chart.defaults.elements.point.borderWidth = 0;
 Chart.defaults.elements.bar.borderWidth = 0;
-Chart.defaults.plugins.tooltip.backgroundColor = 'rgba(10, 15, 30, 0.9)';
-Chart.defaults.plugins.tooltip.borderColor = THEME.grid;
+Chart.defaults.plugins.tooltip.backgroundColor = 'rgba(7, 14, 24, 0.94)';
+Chart.defaults.plugins.tooltip.titleColor = THEME.foreground;
+Chart.defaults.plugins.tooltip.bodyColor = THEME.text;
+Chart.defaults.plugins.tooltip.padding = 10;
+Chart.defaults.plugins.tooltip.cornerRadius = 8;
+Chart.defaults.plugins.tooltip.displayColors = true;
+Chart.defaults.plugins.tooltip.borderColor = 'rgba(145, 165, 185, 0.2)';
 Chart.defaults.plugins.tooltip.borderWidth = 1;
 
 let bullseyeChart: Chart;
@@ -83,8 +93,8 @@ function polarToCartesian(distKm: number, bearDeg: number): { x: number; y: numb
 
 // ─────────────────────────────────────────────────────────────────────────────
 // BULLSEYE POLAR PLUGIN
-// Renders: 3 dashed rings (1 km / 5 km / 10 km), 8 sector dividers at 45° steps,
-// degree labels at each sector, ring distance labels, and the centre satellite dot.
+// Renders: 3 dashed rings (1 km / 5 km / 10 km), cardinal axes, 30° bearing ticks,
+// ring distance labels, and the centre satellite marker.
 // Coordinate space: x = East component (km), y = North component (km), origin = sat.
 // ─────────────────────────────────────────────────────────────────────────────
 const bullseyeRingsPlugin: Plugin = {
@@ -101,9 +111,9 @@ const bullseyeRingsPlugin: Plugin = {
     const pxPerKm = Math.abs(xScale.getPixelForValue(1) - xScale.getPixelForValue(0));
 
     const rings = [
-      { radiusKm: 1,  color: THEME.critical, label: '1km'  },
-      { radiusKm: 5,  color: THEME.warning,  label: '5km'  },
-      { radiusKm: 10, color: '#2d4a6b',      label: '10km' },
+      { radiusKm: 1,  color: THEME.critical, label: '1 km'  },
+      { radiusKm: 5,  color: THEME.warning,  label: '5 km'  },
+      { radiusKm: 10, color: THEME.accent,   label: '10 km' },
     ];
 
     ctx.save();
@@ -112,14 +122,14 @@ const bullseyeRingsPlugin: Plugin = {
     ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
     ctx.clip();
 
-    // ── Sector divider lines (every 45°, 8 lines) ───────────────────────────
+    // ── Cardinal reference lines ────────────────────────────────────────────
     const outerRadiusPx = pxPerKm * BULLSEYE_RANGE_KM;
     ctx.save();
     ctx.setLineDash([]);
-    ctx.strokeStyle = '#1e293b';
+    ctx.strokeStyle = 'rgba(145, 165, 185, 0.16)';
     ctx.lineWidth = 1;
     ctx.globalAlpha = 0.8;
-    for (let angleDeg = 0; angleDeg < 360; angleDeg += 45) {
+    for (let angleDeg = 0; angleDeg < 360; angleDeg += 90) {
       const rad = (angleDeg - 90) * (Math.PI / 180); // -90 so 0° = North = up
       ctx.beginPath();
       ctx.moveTo(originX, originY);
@@ -128,20 +138,28 @@ const bullseyeRingsPlugin: Plugin = {
     }
     ctx.restore();
 
-    // ── Degree labels at each sector boundary (on the outermost ring) ────────
+    // ── Bearing ticks and labels every 30° ───────────────────────────────────
     ctx.save();
-    ctx.font = "9px 'IBM Plex Mono', monospace";
-    ctx.globalAlpha = 0.55;
-    ctx.fillStyle = '#64748b';
-    const labelRadiusPx = pxPerKm * (BULLSEYE_RANGE_KM * 0.82); // slightly inside outer ring
-    [0, 45, 90, 135, 180, 225, 270, 315].forEach((angleDeg) => {
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.fillStyle = THEME.text;
+    for (let angleDeg = 0; angleDeg < 360; angleDeg += 30) {
       const rad = (angleDeg - 90) * (Math.PI / 180);
+      const tickInner = outerRadiusPx * 0.94;
+      const tickOuter = outerRadiusPx * 0.99;
+      ctx.beginPath();
+      ctx.moveTo(originX + tickInner * Math.cos(rad), originY + tickInner * Math.sin(rad));
+      ctx.lineTo(originX + tickOuter * Math.cos(rad), originY + tickOuter * Math.sin(rad));
+      ctx.strokeStyle = 'rgba(203, 213, 225, 0.54)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      const labelRadiusPx = outerRadiusPx * 0.82;
       const lx = originX + labelRadiusPx * Math.cos(rad);
       const ly = originY + labelRadiusPx * Math.sin(rad);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`${angleDeg}`, lx, ly);
-    });
+      ctx.globalAlpha = 0.72;
+      ctx.fillText(`${angleDeg}°`, lx, ly);
+    }
     ctx.restore();
 
     // ── Dashed range rings ───────────────────────────────────────────────────
@@ -152,15 +170,22 @@ const bullseyeRingsPlugin: Plugin = {
       ctx.beginPath();
       ctx.setLineDash([4, 6]);
       ctx.arc(originX, originY, canvasRadius, 0, Math.PI * 2);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
-      ctx.globalAlpha = 0.75;
+      const ringGradient = ctx.createLinearGradient(originX - canvasRadius, originY, originX + canvasRadius, originY);
+      ringGradient.addColorStop(0, `${color}55`);
+      ringGradient.addColorStop(0.5, color);
+      ringGradient.addColorStop(1, `${color}55`);
+      ctx.strokeStyle = ringGradient;
+      ctx.lineWidth = radiusKm === 10 ? 1.1 : 1.2;
+      ctx.globalAlpha = 0.7;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 2;
       ctx.stroke();
+      ctx.shadowBlur = 0;
 
       // Ring distance label — placed at the 0° (East / right) intercept
       ctx.setLineDash([]);
-      ctx.globalAlpha = 0.9;
-      ctx.font = "9px 'IBM Plex Mono', monospace";
+      ctx.globalAlpha = 1;
+      ctx.font = "11px 'JetBrains Mono', monospace";
       ctx.fillStyle = color;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
@@ -170,11 +195,11 @@ const bullseyeRingsPlugin: Plugin = {
     // ── Cardinal direction labels ─────────────────────────────────────────────
     ctx.setLineDash([]);
     ctx.globalAlpha = 0.35;
-    ctx.font = "8px 'IBM Plex Mono', monospace";
-    ctx.fillStyle = '#475569';
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.fillStyle = THEME.text;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const cardinalR = pxPerKm * BULLSEYE_RANGE_KM * 1.04;
+    const cardinalR = pxPerKm * BULLSEYE_RANGE_KM * 0.9;
     ctx.fillText('N', originX, originY - cardinalR);
     ctx.fillText('S', originX, originY + cardinalR);
     ctx.textAlign = 'left';
@@ -186,20 +211,81 @@ const bullseyeRingsPlugin: Plugin = {
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
     ctx.beginPath();
-    ctx.arc(originX, originY, 6, 0, Math.PI * 2);
-    ctx.fillStyle = '#2563eb';
+    ctx.arc(originX, originY, 8, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.16)';
+    ctx.shadowColor = THEME.accent;
+    ctx.shadowBlur = 16;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.arc(originX, originY, 4, 0, Math.PI * 2);
+    ctx.fillStyle = THEME.accent;
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(originX, originY, 6, 0, Math.PI * 2);
-    ctx.strokeStyle = '#60a5fa';
-    ctx.lineWidth = 1.5;
+    ctx.arc(originX, originY, 4, 0, Math.PI * 2);
+    ctx.strokeStyle = '#d9fcff';
+    ctx.lineWidth = 1.3;
     ctx.stroke();
 
     ctx.restore();
   }
 };
 
-Chart.register(bullseyeRingsPlugin);
+const criticalHaloPlugin: Plugin = {
+  id: 'criticalPointHalos',
+  afterDraw(chart) {
+    const dataset = chart.data.datasets[2];
+    const points = dataset?.data as Point[] | undefined;
+    if (!points?.length) return;
+    const xScale = chart.scales.x;
+    const yScale = chart.scales.y;
+    if (!xScale || !yScale) return;
+
+    const pulse = (Math.sin(performance.now() / 420) + 1) / 2;
+    const { ctx } = chart;
+    ctx.save();
+    points.forEach(({ x, y }) => {
+      if (x == null || y == null) return;
+      const px = xScale.getPixelForValue(x);
+      const py = yScale.getPixelForValue(y);
+      ctx.beginPath();
+      ctx.arc(px, py, 8 + pulse * 5, 0, Math.PI * 2);
+      ctx.strokeStyle = THEME.critical;
+      ctx.globalAlpha = 0.18 + pulse * 0.3;
+      ctx.lineWidth = 1.5;
+      ctx.shadowColor = THEME.critical;
+      ctx.shadowBlur = 8 + pulse * 7;
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+};
+const nowLinePlugin: Plugin = {
+  id: 'maneuverNowLine',
+  afterDraw(chart) {
+    if (chart.canvas.id !== 'timeline-canvas' || !chart.chartArea || !chart.scales.x) return;
+    const x = chart.scales.x.getPixelForValue(0);
+    const { top, bottom, right } = chart.chartArea;
+    const { ctx } = chart;
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([4, 4]);
+    ctx.moveTo(x, top);
+    ctx.lineTo(x, bottom);
+    ctx.strokeStyle = THEME.accent;
+    ctx.globalAlpha = 0.8;
+    ctx.lineWidth = 1.2;
+    ctx.shadowColor = THEME.accent;
+    ctx.shadowBlur = 6;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.fillStyle = THEME.accent;
+    ctx.textAlign = x > right - 40 ? 'right' : 'left';
+    ctx.fillText('NOW', x > right - 40 ? x - 4 : x + 4, top + 12);
+    ctx.restore();
+  }
+};
  
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. Bullseye Chart
@@ -210,6 +296,7 @@ export function initBullseyeChart(canvasId: string) {
  
   const config: ChartConfiguration = {
     type: 'scatter',
+    plugins: [bullseyeRingsPlugin, criticalHaloPlugin],
     data: {
       datasets: [
         { label: 'Safe',     data: [], backgroundColor: THEME.safe,     pointRadius: 4 },
@@ -248,11 +335,17 @@ export function initBullseyeChart(canvasId: string) {
   };
  
   bullseyeChart = new Chart(ctx, config);
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    window.setInterval(() => {
+      if (bullseyeChart && document.visibilityState === 'visible') bullseyeChart.draw();
+    }, 180);
+  }
  
   const select = document.getElementById('satellite-select') as HTMLSelectElement;
   if (select) {
     select.addEventListener('change', () => {
       selectedSatelliteId = select.value || null;
+      setSelectedFuelRow(selectedSatelliteId);
     });
   }
 }
@@ -269,19 +362,86 @@ function updateFuelList(satellites: satelliteInformation[]) {
  
   sorted.forEach((sat) => {
     const pct = Math.min(100, (sat.fuel_kg / 50) * 100);
-    const barColor = sat.fuel_kg < 10 ? THEME.critical : sat.fuel_kg < 25 ? THEME.warning : THEME.accent;
-    const statusDot = sat.status === 'CRITICAL' ? THEME.critical : sat.status === 'WARNING' ? THEME.warning : THEME.safe;
+    const levelClass = sat.fuel_kg < 10 ? 'fuel-item--critical' : sat.fuel_kg < 25 ? 'fuel-item--warning' : 'fuel-item--nominal';
  
     const item = document.createElement('div');
-    item.className = 'fuel-item';
+    item.className = `fuel-item ${levelClass}`;
+    item.dataset.satelliteId = sat.id;
+    item.setAttribute('role', 'button');
+    item.tabIndex = 0;
+    item.setAttribute('aria-pressed', 'false');
+    item.setAttribute('aria-label', `Select ${sat.id}, ${sat.status.toLowerCase()}, ${sat.fuel_kg.toFixed(1)} kilograms fuel`);
+    const selectSatellite = () => {
+      const select = document.getElementById('satellite-select') as HTMLSelectElement | null;
+      if (!select) return;
+      select.value = sat.id;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    item.addEventListener('click', selectSatellite);
+    item.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        selectSatellite();
+      }
+    });
     item.innerHTML = `
-      <span style="width:6px;height:6px;border-radius:50%;background:${statusDot};flex-shrink:0;display:inline-block;"></span>
-      <span class="fuel-item-id" title="${sat.id}">${sat.id}</span>
-      <div class="fuel-item-bar-bg"><div class="fuel-item-bar" style="width:${pct}%;background:${barColor};"></div></div>
+      <span class="fuel-item-status" aria-label="${sat.status.toLowerCase()}"></span>
+      <span class="fuel-item-id" title="${sat.id}">${sat.id.replace(/^SAT-/, '')}</span>
+      <div class="fuel-item-bar-bg"><div class="fuel-item-bar"></div></div>
       <span class="fuel-item-value">${sat.fuel_kg.toFixed(1)}kg</span>
     `;
+    const bar = item.querySelector('.fuel-item-bar') as HTMLElement;
+    bar.style.width = `${pct}%`;
+    item.title = sat.id;
     list.appendChild(item);
   });
+
+  const selectedId = (document.getElementById('satellite-select') as HTMLSelectElement | null)?.value;
+  setSelectedFuelRow(selectedId || null);
+
+  updateFuelSummary(satellites);
+}
+
+function setSelectedFuelRow(id: string | null): void {
+  document.querySelectorAll<HTMLElement>('#fuel-list .fuel-item').forEach((item) => {
+    const selected = Boolean(id && item.dataset.satelliteId === id);
+    item.classList.toggle('is-selected', selected);
+    item.setAttribute('aria-pressed', String(selected));
+  });
+}
+
+function updateFuelSummary(satellites: satelliteInformation[]): void {
+  const average = satellites.length
+    ? satellites.reduce((total, satellite) => total + satellite.fuel_kg, 0) / satellites.length
+    : 0;
+  const avgNode = document.getElementById('fuel-average');
+  const below25Node = document.getElementById('fuel-below-25');
+  const below10Node = document.getElementById('fuel-below-10');
+  if (avgNode) avgNode.textContent = satellites.length ? `${average.toFixed(1)} kg` : '—';
+  if (below25Node) below25Node.textContent = String(satellites.filter((satellite) => satellite.fuel_kg < 25).length);
+  if (below10Node) below10Node.textContent = String(satellites.filter((satellite) => satellite.fuel_kg < 10).length);
+
+  const host = document.getElementById('fuel-histogram');
+  if (!host) return;
+  const binSize = 6.25;
+  const bins = Array.from({ length: 8 }, () => 0);
+  satellites.forEach(({ fuel_kg }) => {
+    const index = Math.max(0, Math.min(7, Math.floor(Math.max(0, fuel_kg) / binSize)));
+    bins[index]++;
+  });
+  const peak = Math.max(1, ...bins);
+  host.setAttribute('aria-label', `Fuel distribution, ${satellites.length} satellites across 8 bins from 0 to 50 kilograms`);
+  host.replaceChildren(...bins.map((count, index) => {
+    const column = document.createElement('span');
+    column.className = 'fuel-histogram-bin';
+    column.title = `${(index * binSize).toFixed(1)}–${((index + 1) * binSize).toFixed(1)} kg: ${count} satellites`;
+    column.setAttribute('aria-hidden', 'true');
+    const bar = document.createElement('i');
+    bar.style.height = `${Math.max(3, count / peak * 100)}%`;
+    bar.style.opacity = count ? '1' : '.35';
+    column.append(bar);
+    return column;
+  }));
 }
  
 // ─────────────────────────────────────────────────────────────────────────────
@@ -298,15 +458,15 @@ export function initEfficiencyChart(canvasId: string) {
     data: {
       datasets: [{
         label: 'Fleet Efficiency',
-        data: [{ x: 0, y: 0 }],
+        data: [],
         borderColor: THEME.accent,
-        backgroundColor: 'rgba(56,189,248,0.15)',
+        backgroundColor: THEME.accentSoft,
         showLine: true,
         borderWidth: 2,
         tension: 0.25,
         pointRadius: 3,
         pointHoverRadius: 5,
-        fill: false,
+        fill: true,
       }]
     },
     options: {
@@ -327,15 +487,15 @@ export function initEfficiencyChart(canvasId: string) {
           type: 'linear',
           grid: { color: THEME.grid },
           border: { display: false },
-          ticks: { font: { size: 9 }, callback: (v) => `${v}kg` },
-          title: { display: true, text: 'fuel consumed (kg)', font: { size: 9 }, color: THEME.text }
+          ticks: { color: THEME.text, font: { size: 11 }, callback: (v) => `${v}kg` },
+          title: { display: true, text: 'FUEL CONSUMED (KG)', font: { size: 11, family: "'Inter', sans-serif", weight: 600 }, color: THEME.text }
         },
         y: {
           type: 'linear',
           grid: { color: THEME.grid },
           border: { display: false },
-          ticks: { font: { size: 9 }, stepSize: 1, precision: 0 },
-          title: { display: true, text: 'collisions avoided', font: { size: 9 }, color: THEME.text },
+          ticks: { color: THEME.text, font: { size: 11 }, stepSize: 1, precision: 0 },
+          title: { display: true, text: 'COLLISIONS AVOIDED', font: { size: 11, family: "'Inter', sans-serif", weight: 600 }, color: THEME.text },
           min: 0,
         }
       }
@@ -355,24 +515,53 @@ export function initGanttChart(canvasId: string) {
   // Start with EMPTY data — the analytics subscription will populate it within 3s.
   // This prevents the hardcoded placeholder flash and avoids row-count mismatches
   // when Chart.js tries to reconcile labels vs dataset lengths on the first update.
+  const patternCanvas = document.createElement('canvas');
+  patternCanvas.width = 8;
+  patternCanvas.height = 8;
+  const patternContext = patternCanvas.getContext('2d');
+  let cooldownPattern: string | CanvasPattern = THEME.cooldown;
+  if (patternContext) {
+    patternContext.fillStyle = '#1c2939';
+    patternContext.fillRect(0, 0, 8, 8);
+    patternContext.strokeStyle = 'rgba(148, 163, 184, 0.34)';
+    patternContext.lineWidth = 1;
+    patternContext.beginPath();
+    patternContext.moveTo(-2, 8);
+    patternContext.lineTo(8, -2);
+    patternContext.stroke();
+    cooldownPattern = patternContext.createPattern(patternCanvas, 'repeat') ?? THEME.cooldown;
+  }
+
   const config: ChartConfiguration = {
     type: 'bar',
+    plugins: [nowLinePlugin],
     data: {
       labels: [],
       datasets: [
         {
           label: 'Burn Window',
           data: [],
-          backgroundColor: THEME.accent,
-          barPercentage: 0.6,
-          borderRadius: 2,
+          backgroundColor: (context: ScriptableContext<'bar'>) => {
+            const area = context.chart.chartArea;
+            if (!area) return THEME.accent;
+            const gradient = context.chart.ctx.createLinearGradient(area.left, area.bottom, area.right, area.top);
+            gradient.addColorStop(0, THEME.accent);
+            gradient.addColorStop(1, THEME.safe);
+            return gradient;
+          },
+          grouped: false,
+          barThickness: 14,
+          borderRadius: 7,
+          borderSkipped: false,
         },
         {
           label: 'Thruster Cooldown (600s)',
           data: [],
-          backgroundColor: THEME.cooldown,
-          barPercentage: 0.35,
-          borderRadius: 2,
+          backgroundColor: cooldownPattern,
+          grouped: false,
+          barThickness: 14,
+          borderRadius: 7,
+          borderSkipped: false,
         }
       ]
     },
@@ -381,19 +570,22 @@ export function initGanttChart(canvasId: string) {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
-        legend: {
-          display: true,
-          position: 'top',
-          labels: { boxWidth: 10, usePointStyle: true, font: { size: 10 }, padding: 12 }
-        },
+        legend: { display: false },
         tooltip: {
           callbacks: {
+            title: (items) => items.length ? String(items[0].chart.data.labels?.[items[0].dataIndex] ?? '') : '',
             label: (item) => {
               const raw = item.raw as [number, number];
-              const sign = (v: number) => v >= 0 ? `T+${v}s` : `T${v}s`;
-              return `${item.dataset.label}: ${sign(Math.round(raw[0]))} → ${sign(Math.round(raw[1]))}`;
-            }
-          }
+              const start = raw[0];
+              const end = raw[1];
+              const stamp = (value: number) => value === 0 ? 'NOW' : value > 0 ? `T+${Math.round(value)}s` : `T${Math.round(value)}s`;
+              const duration = Math.max(0, end - start);
+              return [
+                `${item.dataset.label}: ${stamp(start)} → ${stamp(end)}`,
+                `Duration: ${Math.round(duration)}s`,
+              ];
+            },
+          },
         }
       },
       scales: {
@@ -403,8 +595,10 @@ export function initGanttChart(canvasId: string) {
           grid: { color: THEME.grid },
           border: { display: false },
           ticks: {
-            font: { size: 9 },
+            color: THEME.text,
+            font: { size: 11 },
             maxTicksLimit: 8,
+            stepSize: 500,
             callback: (val) => {
               const v = val as number;
               if (v === 0) return 'NOW';
@@ -419,7 +613,7 @@ export function initGanttChart(canvasId: string) {
           stacked: false,
           grid: { display: false },
           border: { display: false },
-          ticks: { font: { size: 10 } }
+          ticks: { color: THEME.text, font: { size: 11 } }
         }
       }
     }
@@ -427,9 +621,6 @@ export function initGanttChart(canvasId: string) {
  
   ganttChart = new Chart(ctx, config);
 }
- 
-// Stub for compatibility — replaced by DOM fuel list
-export function initFuelGauge(_canvasId: string) { /* no-op */ }
  
 // ─────────────────────────────────────────────────────────────────────────────
 // SUBSCRIPTIONS
@@ -465,6 +656,7 @@ function updateSatelliteDropdown(satellites: satelliteInformation[]) {
 }
  
 function updateDashboardCharts(snapshot: visualSnapshot) {
+  document.getElementById('bullseye-empty')?.classList.add('is-hidden');
   if (snapshot.satellites && snapshot.satellites.length > 0) {
     updateSatelliteDropdown(snapshot.satellites);
     updateFuelList(snapshot.satellites);
@@ -518,7 +710,6 @@ export function setupAnalyticsSubscriptions(analyticsStore: AnalyticsStore) {
   analyticsStore.subscribe((snapshot: AnalyticsSnapshot) => {
     if (!snapshot || snapshot.timestamp === lastAnalyticsTimestamp) return;
     lastAnalyticsTimestamp = snapshot.timestamp;
- 
     const now = Date.now();
  
     // ── 1. EFFICIENCY CURVE UPDATE ────────────────────────────────────────────
@@ -548,6 +739,8 @@ export function setupAnalyticsSubscriptions(analyticsStore: AnalyticsStore) {
  
       efficiencyChart.update('none'); // skip animation for real-time feel
     }
+    const efficiencyPoints = efficiencyChart?.data.datasets?.[0]?.data as { x: number; y: number }[] | undefined;
+    document.getElementById('efficiency-empty')?.classList.toggle('is-hidden', (efficiencyPoints?.length ?? 0) > 1);
  
     // ── 2. GANTT UPDATE ───────────────────────────────────────────────────────
     if (snapshot.maneuvers && ganttChart?.data.datasets) {
@@ -593,17 +786,18 @@ export function setupAnalyticsSubscriptions(analyticsStore: AnalyticsStore) {
         cooldownData.push([lastEnd, lastEnd + 600]);
       });
  
-      // Push a null placeholder if no maneuvers so Chart.js doesn't error on empty
-      if (labels.length === 0) {
-        labels.push('—');
-        burnData.push([0, 0]);
-        cooldownData.push([0, 0]);
-      }
- 
       ganttChart.data.labels           = labels;
       ganttChart.data.datasets[0].data = burnData;
       ganttChart.data.datasets[1].data = cooldownData;
-      ganttChart.update();
+      const timelineScroll = document.querySelector('.timeline-scroll') as HTMLElement | null;
+      const timelineContent = document.getElementById('timeline-chart-content');
+      if (timelineScroll && timelineContent) {
+        const minimumContentHeight = 56 + labels.length * 36;
+        timelineContent.style.height = `${Math.max(timelineScroll.clientHeight, minimumContentHeight, 220)}px`;
+      }
+      ganttChart.resize();
+      ganttChart.update('none');
+      document.getElementById('timeline-empty')?.classList.toggle('is-hidden', labels.length > 0);
     }
   });
 }
