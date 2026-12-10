@@ -1,33 +1,171 @@
+import '@fontsource/inter/latin-400.css';
+import '@fontsource/inter/latin-500.css';
+import '@fontsource/inter/latin-600.css';
+import '@fontsource/jetbrains-mono/latin-400.css';
+import '@fontsource/jetbrains-mono/latin-500.css';
+import '@fontsource/rajdhani/latin-600.css';
+import '@fontsource/rajdhani/latin-700.css';
+import { animate } from 'motion';
+import { Bell, Cpu, Database, Orbit, Radio, Search, createIcons } from 'lucide';
 import updateClock from './utility/clock';
 import fullScreen from './utility/fullScreen';
 import { pixiInit } from './components/renderer';
 import { initWasmCore } from './dataPipeline/wasm_loader'; 
 import { initializeTelemetryStream } from './dataPipeline/telemetryStream';
 import { 
-  initBullseyeChart, initFuelGauge, initEfficiencyChart, initGanttChart, 
+  initBullseyeChart, initEfficiencyChart, initGanttChart,
   setupChartSubscriptions, setupAnalyticsSubscriptions 
 } from './components/charts';
 import { createState , createAnalyticsState } from './dataPipeline/stateManagement';
+import { initializeKpiSparklines, updateAnalyticsKpis, updateFleetKpis } from './components/kpi';
+import { initializeMissionPanels, updateMissionAnalytics, updateMissionPanels } from './components/missionPanels';
+import { initializeCommandPalette } from './components/commandPalette';
+import { subscribeSnapshotFetchStatus } from './dataPipeline/apiClient';
+import type { visualSnapshot } from './dataPipeline/apiClient';
 
+createIcons({ icons: { Bell, Cpu, Database, Orbit, Radio, Search } });
 setInterval(updateClock, 1000);
 updateClock();
+initializeKpiSparklines();
+initializeMissionPanels();
 fullScreen();
+
+function setStatusChip(chipId: string, labelId: string, state: string, label: string, description: string): void {
+    const chip = document.getElementById(chipId);
+    const chipLabel = document.getElementById(labelId);
+    if (!chip) return;
+    chip.classList.remove('is-healthy', 'is-warning', 'is-critical', 'is-connecting', 'is-offline');
+    chip.classList.add(`is-${state}`);
+    chip.setAttribute('aria-label', description);
+    chip.title = description;
+    if (chipLabel) chipLabel.textContent = label;
+}
+
+let fpsFrames = 0;
+let fpsWindowStart = performance.now();
+let hasVisualSnapshot = false;
+function markRenderFrame(): void {
+    fpsFrames += 1;
+    const now = performance.now();
+    if (now - fpsWindowStart < 1000) return;
+    const fps = Math.round(fpsFrames * 1000 / (now - fpsWindowStart));
+    const fpsElement = document.getElementById('fps-counter');
+    if (fpsElement) {
+        fpsElement.textContent = `${fps} FPS`;
+        fpsElement.classList.remove('is-idle', 'is-good', 'is-warn', 'is-crit');
+        fpsElement.classList.add(fps >= 100 ? 'is-good' : fps >= 60 ? 'is-warn' : 'is-crit');
+        fpsElement.setAttribute('aria-label', `Rendering frame rate: ${fps} frames per second`);
+    }
+    fpsFrames = 0;
+    fpsWindowStart = now;
+}
+
+subscribeSnapshotFetchStatus(({ ok, latencyMs }) => {
+    setStatusChip('api-chip', 'api-status-label', ok ? 'healthy' : 'warning', ok ? 'ONLINE' : 'FALLBACK',
+        ok ? 'API status: online' : 'API status: backend unavailable, fallback snapshot active');
+    const latency = document.getElementById('footer-latency');
+    if (latency) latency.textContent = `${Math.round(latencyMs)} ms`;
+});
 
 
 async function bootstrap(): Promise<void> {
     console.log("Booting Command Center...");
 
     // 1. Load the Rust Engine
-    const wasmCore = await initWasmCore();
+    setStatusChip('engine-chip', 'engine-status-label', 'connecting', 'INIT', 'Engine status: initializing');
+    let wasmCore: Awaited<ReturnType<typeof initWasmCore>>;
+    try {
+        wasmCore = await initWasmCore();
+        setStatusChip('engine-chip', 'engine-status-label', 'healthy', 'READY', 'Engine status: ready');
+    } catch (error) {
+        console.error('Unable to initialize Hyperion engine', error);
+        setStatusChip('engine-chip', 'engine-status-label', 'critical', 'FAULT', 'Engine status: initialization failed');
+        return;
+    }
     
     // 2. Initialize the UI with the shared memory
-    const pixiApp = await pixiInit(wasmCore.sharedMemory);
+    const pixiApp = await pixiInit(wasmCore.sharedMemory, wasmCore.computeMercator, markRenderFrame);
     if (!pixiApp) return;
+
+    const mapContainer = document.getElementById('pixi-container');
+    const globeContainer = document.getElementById('globe-container');
+    const mapMode2d = document.getElementById('map-mode-2d') as HTMLButtonElement | null;
+    const mapMode3d = document.getElementById('map-mode-3d') as HTMLButtonElement | null;
+    const mapProjection = document.getElementById('map-projection');
+    let currentSnapshot: visualSnapshot | null = null;
+    let globeView: {
+        setSnapshot: (snapshot: visualSnapshot) => void;
+        setSelectedSatellite: (id: string) => void;
+        setVisible: (visible: boolean) => void;
+    } | null = null;
+    let globeLoad: Promise<void> | null = null;
+    const setModeButtonState = (is3d: boolean) => {
+        mapMode2d?.classList.toggle('is-active', !is3d);
+        mapMode3d?.classList.toggle('is-active', is3d);
+        mapMode2d?.setAttribute('aria-pressed', String(!is3d));
+        mapMode3d?.setAttribute('aria-pressed', String(is3d));
+    };
+    const showMap = () => {
+        globeView?.setVisible(false);
+        if (globeContainer) globeContainer.hidden = true;
+        if (mapContainer) mapContainer.hidden = false;
+        fpsFrames = 0;
+        fpsWindowStart = performance.now();
+        pixiApp.setVisible(true);
+        setModeButtonState(false);
+        if (mapProjection) mapProjection.textContent = 'WEB MERCATOR · 2D';
+    };
+    const showGlobe = async () => {
+        if (!globeContainer || !mapContainer) return;
+        if (!globeView) {
+            if (!globeLoad) {
+                mapMode3d?.setAttribute('aria-busy', 'true');
+                globeLoad = import('./components/globeView').then(({ initializeGlobeView }) => {
+                    globeView = initializeGlobeView(globeContainer, pixiApp.getGlobeTexture(), (id) => {
+                        const select = document.getElementById('satellite-select') as HTMLSelectElement | null;
+                        if (select && [...select.options].some((option) => option.value === id)) {
+                            select.value = id;
+                            select.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+                    });
+                    if (currentSnapshot) globeView.setSnapshot(currentSnapshot);
+                    const select = document.getElementById('satellite-select') as HTMLSelectElement | null;
+                    if (select?.value) globeView.setSelectedSatellite(select.value);
+                }).catch((error) => {
+                    console.error('Unable to load the local 3D globe module', error);
+                    globeLoad = null;
+                    mapMode3d?.setAttribute('aria-pressed', 'false');
+                    return;
+                }).finally(() => mapMode3d?.removeAttribute('aria-busy'));
+            }
+            await globeLoad;
+            if (!globeView) return;
+        }
+        pixiApp.setVisible(false);
+        mapContainer.hidden = true;
+        globeContainer.hidden = false;
+        globeView.setVisible(true);
+        setModeButtonState(true);
+        if (mapProjection) mapProjection.textContent = 'ORTHOGRAPHIC · 3D GLOBE';
+    };
+    mapMode2d?.addEventListener('click', showMap);
+    mapMode3d?.addEventListener('click', () => { void showGlobe(); });
+    const updateCommandPalette = initializeCommandPalette({
+        toggleMapView: () => {
+            if (mapMode3d?.getAttribute('aria-pressed') === 'true') mapMode2d?.click();
+            else mapMode3d?.click();
+        },
+        focusPanel: (panelId) => document.querySelector<HTMLElement>(`#${CSS.escape(panelId)} .MaxBtn`)?.click(),
+    });
+    document.getElementById('satellite-select')?.addEventListener('change', (event) => {
+        const select = event.currentTarget as HTMLSelectElement;
+        globeView?.setSelectedSatellite(select.value);
+    });
 
     // 3. Setup Telemetry Pipeline
     const telemetry = initializeTelemetryStream(
         wasmCore.sharedMemory, 
-        7, 
+        wasmCore.stride,
         (count) => {
             // Tell Rust to do the math using the original Map Image dimensions!
             wasmCore.computeMercator(count, pixiApp.mapWidth, pixiApp.mapHeight);
@@ -37,27 +175,68 @@ async function bootstrap(): Promise<void> {
     );
 
     telemetry.connect();
+    let demoModeActive = false;
+    window.setInterval(() => {
+        const state = telemetry.isConnected() ? 'healthy' : demoModeActive ? 'warning' : 'offline';
+        const label = state === 'healthy' ? 'LIVE' : state === 'warning' ? 'DEMO' : 'OFFLINE';
+        const description = state === 'healthy' ? 'Telemetry WebSocket: live' : state === 'warning'
+            ? 'Telemetry WebSocket: local demo data active' : 'Telemetry WebSocket: offline';
+        setStatusChip('ws-chip', 'ws-status-label', state, label, description);
+    }, 500);
+
     // 4. TEST MODE: If WebSocket fails to connect after 2 seconds, simulate data
     setTimeout(() => {
-        if (!telemetry.isConnected()) {
+        if (!telemetry.isConnected() && !hasVisualSnapshot) {
             console.warn("No WebSocket connection. Starting Local Demo Mode...");
+            demoModeActive = true;
             localFallBack(wasmCore.sharedMemory, wasmCore.computeMercator, pixiApp);
         }
     }, 5000);
 
     // 1. Target the canvas elements in your HTML
     initBullseyeChart('bullseye-canvas');
-    initFuelGauge('fuel-gauge-canvas'); // Make sure to add this ID to your HTML
     initEfficiencyChart('efficiency-canvas'); // Make sure to add this ID to your HTML
     initGanttChart('timeline-canvas'); // Make sure to add this ID to your HTML
 
+    const panels = [...document.querySelectorAll<HTMLElement>('#main-container > .panel')];
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      panels.forEach((panel, index) => {
+        animate(panel, { opacity: [0, 1], y: [8, 0] }, {
+          duration: 0.22,
+          delay: index * 0.04,
+          ease: 'easeOut',
+        });
+      });
+    }
+
     const stateStore = createState();
   setupChartSubscriptions(stateStore);
+  stateStore.subscribe((snapshot) => {
+    updateCommandPalette(snapshot.satellites);
+    hasVisualSnapshot = true;
+    document.getElementById('dashboard')?.classList.remove('is-loading');
+    currentSnapshot = snapshot;
+    pixiApp.renderSnapshot(snapshot);
+    globeView?.setSnapshot(snapshot);
+  });
+  stateStore.subscribe(updateFleetKpis);
+  stateStore.subscribe(updateMissionPanels);
+  stateStore.subscribe((snapshot) => {
+    const time = document.getElementById('footer-snapshot');
+    const objects = document.getElementById('footer-objects');
+    if (time) {
+        const timestamp = new Date(snapshot.timestamp);
+        time.textContent = `${timestamp.toISOString().replace('T', ' ').slice(0, 19)} UTC`;
+    }
+    if (objects) objects.textContent = String(snapshot.satellites.length + snapshot.debris_cloud.length);
+  });
   stateStore.start();
 
   // Slow Pipeline (3s) - Powers Historical Line Chart & Gantt
   const analyticsStore = createAnalyticsState();
   setupAnalyticsSubscriptions(analyticsStore);
+  analyticsStore.subscribe(updateAnalyticsKpis);
+  analyticsStore.subscribe(updateMissionAnalytics);
   analyticsStore.start();
 }
 
@@ -130,10 +309,6 @@ function localFallBack(sharedMem: Float64Array, computeMercator: Function, pixiA
     const SIM_SPEED_MULTIPLIER = 0.002; 
     const EARTH_ROTATION_SPEED = 0.05; 
 
-    let lastFpsTime = performance.now();
-    let framesThisSecond = 0;
-    const fpsElement = document.getElementById('fps-counter');
-
     function animate() {
         time += 1;
 
@@ -168,29 +343,6 @@ function localFallBack(sharedMem: Float64Array, computeMercator: Function, pixiA
         // Execute the heavy WASM math and draw the frame
         computeMercator(ENTITIES, pixiApp.mapWidth, pixiApp.mapHeight);
         pixiApp.renderFrame(ENTITIES);
-
-        framesThisSecond++;
-        const now = performance.now();
-        
-        // Only update the DOM if 1000 milliseconds (1 second) have passed
-        if (now - lastFpsTime >= 1000) {
-            if (fpsElement) {
-                fpsElement.textContent = `FPS = ${framesThisSecond} `;
-                
-                // Visual indicator of engine health
-                if (framesThisSecond >= 100) {
-                    fpsElement.style.color = '#10b981'; // Green (Optimal)
-                } else if (framesThisSecond >= 60) {
-                    fpsElement.style.color = '#f59e0b'; // Amber (Warning)
-                } else {
-                    fpsElement.style.color = '#ef4444'; // Red (Critical)
-                }
-            }
-            
-            // Reset counters for the next second
-            framesThisSecond = 0;
-            lastFpsTime = now;
-        }
 
         requestAnimationFrame(animate);
     }
