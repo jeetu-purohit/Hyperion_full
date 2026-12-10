@@ -16,6 +16,14 @@ Hyperion is a high-performance, deterministic flight dynamics engine built in Ru
 * **Frontend:** HTML, CSS, TypeScript
 * **Package Manager:** Bun, Cargo
 
+## UI
+
+The framework-free TypeScript frontend is an offline-ready orbital command center with live telemetry status, fleet KPIs and sparklines, a Pixi-powered satellite/debris tracker, an optional lazy-loaded 3D globe, conjunction proximity view, fuel distribution, and maneuver scheduling. Its instrument-grade navy interface uses semantic status colors, Inter/JetBrains Mono/Rajdhani fonts, Lucide icons, and reduced-motion-aware transitions. The globe and fonts are bundled locally; no remote map tiles or CDN assets are required.
+
+Start the frontend from the `frontend` directory with `bun run dev`.
+
+Dashboard screenshot placeholder: capture the live demo and save it to [`docs/screenshots/command-center.png`](docs/screenshots/command-center.png). See [`docs/screenshots/README.md`](docs/screenshots/README.md) for capture guidance.
+
 ---
 
 ## Getting Started
