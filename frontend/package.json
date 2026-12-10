@@ -14,7 +14,16 @@
     "vite": "^8.0.0"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/rajdhani": "^5.3.1",
     "chart.js": "^4.5.1",
-    "pixi.js": "^8.17.0"
+    "globe.gl": "^2.46.2",
+    "lucide": "^1.89.0",
+    "motion": "^15.0.2",
+    "ninja-keys": "^1.2.2",
+    "pixi-filters": "^6",
+    "pixi.js": "^8.17.0",
+    "uplot": "^1.6.32"
   }
 }
