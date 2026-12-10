@@ -71,14 +71,13 @@ RUN apt-get update && apt-get install -y \
     libssl3 \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /app
+WORKDIR /app/Backend
 
-# Copy the compiled binary
+# Run from Backend so ServeDir("../frontend/dist") resolves to /app/frontend/dist.
 COPY --from=backend-builder /app/Backend/target/release/hyperion ./hyperion
 
-# Copy the built frontend into the path the backend expects
-# Our ServeDir points to "../frontend/dist" relative to the binary
-COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
+# Keep the frontend assets adjacent to Backend, matching the server's relative path.
+COPY --from=frontend-builder /app/frontend/dist /app/frontend/dist
 
 # Expose port as required by the problem statement
 EXPOSE 8000
